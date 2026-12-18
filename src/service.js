@@ -2,7 +2,7 @@
 
 const { setTimeout: delay } = require('node:timers/promises');
 const { CamuAuthError, CamuClient, CamuError } = require('./camu-client');
-const { WOXSEN_WEEKEND_PASS_ID } = require('./config');
+const { DEFAULT_PASS_CODE } = require('./config');
 const { compareTimes, formatCampusWallClockZ, validateTimeHHMM } = require('./dates');
 
 const TERMINAL_PASS_STATUSES = new Set(['APPRVD', 'REJ', 'CNCL', 'EXP', 'CMPT']);
@@ -117,27 +117,37 @@ class OutingService {
     }
   }
 
-  async resolvePassTypeId(client, student, existingPasses = null, explicitPassTypeId = null) {
-    const explicit = explicitPassTypeId || this.config.passTypeId;
-    if (explicit) {
-      return { passTypeId: explicit, source: 'configured' };
-    }
-
+  async resolvePassTypeId(client, student, existingPasses = null, explicitPassType = null) {
+    let gTypes = [];
     try {
-      const gTypes = await client.fetchGatePassTypes({
+      const fetched = await client.fetchGatePassTypes({
         inId: student.inId,
         stuId: student.stuId,
       });
-      if (Array.isArray(gTypes) && gTypes.length > 0) {
-        const preferred =
-          gTypes.find((g) => g?.passCd === this.config.passCode && g?._id) ||
-          gTypes.find((g) => g?._id);
-        if (preferred?._id) {
-          return { passTypeId: String(preferred._id), source: 'api' };
-        }
+      if (Array.isArray(fetched)) {
+        gTypes = fetched;
       }
     } catch {
-      // Fallback to pass history or known Woxsen weekend pass ID.
+      gTypes = [];
+    }
+
+    const visibleTypes = gTypes.filter((g) => !g?.isStuNVsb);
+    const explicit = explicitPassType || this.config.passTypeId;
+    if (explicit) {
+      const matched = gTypes.find((g) => g?._id && String(g._id) === String(explicit) && g?.passCd);
+      if (matched) {
+        return { passTypeId: String(matched.passCd), source: 'configured-mapped' };
+      }
+      return { passTypeId: String(explicit), source: 'configured' };
+    }
+
+    if (visibleTypes.length > 0) {
+      const preferred =
+        visibleTypes.find((g) => g?.passCd === this.config.passCode) ||
+        visibleTypes.find((g) => g?.passCd);
+      if (preferred?.passCd) {
+        return { passTypeId: String(preferred.passCd), source: 'api' };
+      }
     }
 
     const passes = Array.isArray(existingPasses)
@@ -145,13 +155,13 @@ class OutingService {
       : await client.listGatePasses(student.stuId).catch(() => []);
     const sorted = sortPassesNewestFirst(passes);
     const matchingHistory =
-      sorted.find((p) => p?.passTyCode === this.config.passCode && p?.passTy) ||
-      sorted.find((p) => p?.passTy);
-    if (matchingHistory?.passTy) {
-      return { passTypeId: String(matchingHistory.passTy), source: 'history' };
+      sorted.find((p) => p?.passTyCode === this.config.passCode) ||
+      sorted.find((p) => p?.passTyCode);
+    if (matchingHistory?.passTyCode) {
+      return { passTypeId: String(matchingHistory.passTyCode), source: 'history' };
     }
 
-    return { passTypeId: WOXSEN_WEEKEND_PASS_ID, source: 'default' };
+    return { passTypeId: this.config.passCode || DEFAULT_PASS_CODE, source: 'default' };
   }
 
   async whoami() {
@@ -228,6 +238,7 @@ class OutingService {
         perNm: student.perNm,
         inId: student.inId,
         loggedInId: client.session.loginId,
+        accountType: client.session.type,
         passTy: resolved.passTypeId,
         date: dates[i],
         fromTime,
@@ -264,7 +275,7 @@ class OutingService {
     });
 
     if (dryRun) {
-      const previewPassTy = passTypeId || this.config.passTypeId || WOXSEN_WEEKEND_PASS_ID;
+      const previewPassTy = passTypeId || this.config.passTypeId || this.config.passCode || DEFAULT_PASS_CODE;
       return {
         dryRun: true,
         ok: true,
@@ -398,7 +409,7 @@ class OutingService {
     });
 
     if (dryRun) {
-      const previewPassTy = passTypeId || this.config.passTypeId || WOXSEN_WEEKEND_PASS_ID;
+      const previewPassTy = passTypeId || this.config.passTypeId || this.config.passCode || DEFAULT_PASS_CODE;
       return {
         dryRun: true,
         ok: true,
@@ -512,7 +523,6 @@ class OutingService {
         if (i > 0) await this._pause();
         const res = await client.cancelGatePass({
           passId: pass.id,
-          refId: pass.refId,
         });
         items.push({ ...res, date: pass.date });
       }

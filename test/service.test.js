@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const http = require('node:http');
 const { CamuAuthError } = require('../src/camu-client');
 const { main, parseCliArgs } = require('../src/cli');
-const { loadConfig, WOXSEN_WEEKEND_PASS_ID } = require('../src/config');
+const { DEFAULT_PASS_CODE, loadConfig, WOXSEN_WEEKEND_PASS_ID } = require('../src/config');
 const { isPendingParentApproval, OutingService } = require('../src/service');
 
 function createMockCamuServer({
@@ -90,6 +90,12 @@ function createMockCamuServer({
     }
 
     if (req.url === '/api/Leave/crtLv') {
+      if (/^[0-9a-f]{24}$/i.test(String(body.passTy || ''))) {
+        return send(200, { output: { data: { code: 'PASSTY_NOT_FOUND' } } });
+      }
+      if (body.Type !== 'parent' || body.stuId !== 'stu-1') {
+        return send(400, { output: { errors: [{ msg: 'Missing parent Type or stuId' }] } });
+      }
       const date = body.frdt.slice(0, 10);
       if (duplicateDates.has(date)) {
         return send(200, { output: { data: { code: 'DUP_GATEPASS_EXISTS' } } });
@@ -97,10 +103,9 @@ function createMockCamuServer({
       const id = `gp-new-${seq++}`;
       passes.push({
         _id: id,
-        refId: `ref-${id}`,
         isGatepass: true,
-        passTy: body.passTy,
-        passTyCode: 'WEEK_END_PASS',
+        passTy: WOXSEN_WEEKEND_PASS_ID,
+        passTyCode: body.passTy,
         frdt: body.frdt,
         todt: body.todt,
         rson: body.rson,
@@ -123,11 +128,11 @@ function createMockCamuServer({
       return send(200, { output: { data: { code: 'STATUS_UPDTD_SUCC' } } });
     }
 
-    if (req.url.startsWith('/api/Leave/changeStus/')) {
-      const [, , , , id] = req.url.split('/');
+    if (req.url.startsWith('/api/gatepasses/cancelstatus/')) {
+      const id = req.url.split('/').pop();
       const pass = passes.find((p) => p._id === id);
       if (pass) pass.status = 'CNCL';
-      return send(200, { output: { data: { status: 'Cancelled' } } });
+      return send(200, { output: { data: { code: 'CNCL' } } });
     }
 
     return send(404, {});
@@ -160,10 +165,9 @@ test('OutingService parent-only run applies & approves all 7 days with single se
     initialPasses: [
       {
         _id: 'gp-existing-dup',
-        refId: 'ref-dup',
         isGatepass: true,
-        passTy: 'hist-pass-id',
-        passTyCode: 'WEEK_END_PASS',
+        passTy: WOXSEN_WEEKEND_PASS_ID,
+        passTyCode: 'HIST_WEEKEND_PASS',
         frdt: '2026-12-21T06:00:00Z',
         todt: '2026-12-21T21:00:00Z',
         rson: 'Outing',
@@ -205,7 +209,7 @@ test('OutingService parent-only run applies & approves all 7 days with single se
 
     assert.equal(result.ok, true);
     assert.equal(result.mode, 'parent');
-    assert.equal(result.apply.passTypeId, 'hist-pass-id');
+    assert.equal(result.apply.passTypeId, 'HIST_WEEKEND_PASS');
     assert.equal(result.apply.passTypeSource, 'history');
     assert.equal(result.apply.summary.duplicate, 1);
     assert.equal(result.apply.summary.created, 6);
@@ -226,9 +230,9 @@ test('OutingService parent-only run applies & approves all 7 days with single se
   }
 });
 
-test('OutingService supports CAMU_EMAIL fallback and passTy API -> history -> default fallback', async () => {
+test('OutingService supports CAMU_EMAIL fallback, passTy API -> history -> default fallback, and ObjectId mapping', async () => {
   const mockApi = await createMockCamuServer({
-    gTypes: [{ _id: 'api-pass-id', passCd: 'WEEK_END_PASS' }],
+    gTypes: [{ _id: WOXSEN_WEEKEND_PASS_ID, passCd: 'WEEK_END_PASS', isStuNVsb: false }],
   });
 
   try {
@@ -248,9 +252,22 @@ test('OutingService supports CAMU_EMAIL fallback and passTy API -> history -> de
 
     assert.equal(result.ok, true);
     assert.equal(result.mode, 'parent');
-    assert.equal(result.apply.passTypeId, 'api-pass-id');
+    assert.equal(result.apply.passTypeId, 'WEEK_END_PASS');
     assert.equal(result.apply.passTypeSource, 'api');
     assert.equal(result.approve.summary.updated, 1);
+
+    const mappedConfig = loadConfig({
+      CAMU_BASE_URL: mockApi.baseUrl,
+      CAMU_PARENT_EMAIL: 'parent@gmail.com',
+      CAMU_PARENT_PASSWORD: 'pw2',
+      CAMU_PASS_TYPE_ID: WOXSEN_WEEKEND_PASS_ID,
+      CAMU_REQUEST_DELAY_MS: '0',
+    });
+    const mappedService = new OutingService({ config: mappedConfig });
+    const mappedResult = await mappedService.apply({ dates: ['2026-12-21'] });
+    assert.equal(mappedResult.ok, true);
+    assert.equal(mappedResult.passTypeId, 'WEEK_END_PASS');
+    assert.equal(mappedResult.passTypeSource, 'configured-mapped');
   } finally {
     await mockApi.close();
   }
@@ -265,7 +282,8 @@ test('OutingService supports CAMU_EMAIL fallback and passTy API -> history -> de
     });
     const service = new OutingService({ config });
     const result = await service.apply({ dates: ['2026-12-20'] });
-    assert.equal(result.passTypeId, WOXSEN_WEEKEND_PASS_ID);
+    assert.equal(result.ok, true);
+    assert.equal(result.passTypeId, DEFAULT_PASS_CODE);
     assert.equal(result.passTypeSource, 'default');
   } finally {
     await mockDefault.close();

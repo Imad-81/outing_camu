@@ -36,6 +36,7 @@ const GATEPASS_ERROR_MESSAGES = {
   LV_NEEDED: 'Regular leave is required instead of a standalone gate pass',
   LEAVE_MISSING_ON_WORKING_DAY: 'Leave application is required on a working day before applying a gate pass',
   CONFIG_DAYS_CROSSED: 'Gate pass application window (configured days limit) has been crossed',
+  PASSTY_NOT_FOUND: 'Gate pass type code was not found',
 };
 
 const APPROVAL_ERROR_MESSAGES = {
@@ -408,6 +409,7 @@ class CamuClient {
     perNm,
     inId,
     loggedInId,
+    accountType = null,
     passTy,
     date,
     fromTime,
@@ -438,6 +440,11 @@ class CamuClient {
       atcmnt: [],
       timezoneOffSet: timezoneOffset,
     };
+
+    if (accountType === 'parent') {
+      payload.Type = 'parent';
+      payload.stuId = stuId;
+    }
 
     const res = await this.request('POST', '/api/Leave/crtLv', payload);
     const code = extractErrorCode(res.body);
@@ -521,31 +528,38 @@ class CamuClient {
     };
   }
 
-  async cancelGatePass({ passId, refId }) {
-    if (!passId || !refId) {
+  async cancelGatePass({ passId }) {
+    if (!passId) {
       return {
         outcome: 'failed',
-        passId: passId || null,
-        refId: refId || null,
-        code: 'MISSING_REF_ID',
-        message: 'Both passId and refId are required to cancel a gate pass',
+        passId: null,
+        code: 'MISSING_PASS_ID',
+        message: 'passId is required to cancel a gate pass',
       };
     }
 
     const res = await this.request(
       'GET',
-      `/api/Leave/changeStus/${encodeURIComponent(passId)}/${encodeURIComponent(refId)}`,
+      `/api/gatepasses/cancelstatus/${encodeURIComponent(passId)}`,
     );
 
     const code = extractErrorCode(res.body);
     const rawMsg = extractErrorMessage(res.body);
 
-    if (res.ok && res.errors.length === 0) {
+    if (code === 'ALRDY_CHK') {
+      return {
+        outcome: 'failed',
+        passId,
+        code: 'ALRDY_CHK',
+        message: 'Gate pass cannot be cancelled after check-in/check-out',
+      };
+    }
+
+    if (code === 'CNCL' || (res.ok && res.errors.length === 0 && !code)) {
       return {
         outcome: 'cancelled',
         passId,
-        refId,
-        code: code || 'CANCELLED',
+        code: code || 'CNCL',
         message: 'Gate pass cancelled',
       };
     }
@@ -553,7 +567,6 @@ class CamuClient {
     return {
       outcome: 'failed',
       passId,
-      refId,
       code: code || `HTTP_${res.status}`,
       message: rawMsg || `Failed to cancel gate pass (HTTP ${res.status})`,
     };

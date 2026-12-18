@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const WOXSEN_WEEKEND_PASS_ID = '67495470e9277a2c034e1f31';
+const DEFAULT_PASS_CODE = 'WEEK_END_PASS';
 const DEFAULT_BASE_URL = 'https://student.camu.in';
 
 /**
@@ -117,6 +118,7 @@ function loadConfig(env = process.env, { envPath } = {}) {
 
 module.exports = {
   DEFAULT_BASE_URL,
+  DEFAULT_PASS_CODE,
   WOXSEN_WEEKEND_PASS_ID,
   loadConfig,
   loadEnvFile,

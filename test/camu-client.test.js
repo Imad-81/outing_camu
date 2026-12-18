@@ -215,6 +215,7 @@ test('CamuClient sends exact gate pass payloads and maps response codes accurate
   const requests = [];
   let applyCall = 0;
   let statusCall = 0;
+  let cancelCall = 0;
 
   const server = await startMockServer((req, res, body) => {
     requests.push({ method: req.method, url: req.url, body });
@@ -226,6 +227,9 @@ test('CamuClient sends exact gate pass payloads and maps response codes accurate
       }
       if (applyCall === 2) {
         return sendJson(res, 200, { output: { data: { code: 'DUP_GATEPASS_EXISTS' } } });
+      }
+      if (applyCall === 3) {
+        return sendJson(res, 200, { output: { data: { code: 'PASSTY_NOT_FOUND' } } });
       }
       return sendJson(res, 400, { error: { errors: { code: 'CONFIG_DAYS_CROSSED' } } });
     }
@@ -264,8 +268,12 @@ test('CamuClient sends exact gate pass payloads and maps response codes accurate
       });
     }
 
-    if (req.url === '/api/Leave/changeStus/gp-1/ref-1') {
-      return sendJson(res, 200, { output: { data: { status: 'Cancelled' } } });
+    if (req.url.startsWith('/api/gatepasses/cancelstatus/')) {
+      cancelCall += 1;
+      if (cancelCall === 1) {
+        return sendJson(res, 200, { output: { data: { code: 'CNCL' } } });
+      }
+      return sendJson(res, 200, { output: { data: { code: 'ALRDY_CHK' } } });
     }
 
     return sendJson(res, 404, {});
@@ -279,7 +287,8 @@ test('CamuClient sends exact gate pass payloads and maps response codes accurate
       perNm: 'Imad Shaik',
       inId: 'inst-1',
       loggedInId: 'login-1',
-      passTy: '67495470e9277a2c034e1f31',
+      accountType: 'parent',
+      passTy: 'WEEK_END_PASS',
       date: '2026-12-19',
       fromTime: '06:00',
       toTime: '21:00',
@@ -302,13 +311,15 @@ test('CamuClient sends exact gate pass payloads and maps response codes accurate
       periods: [],
       Attachments: [],
       GateOutPass: true,
-      passTy: '67495470e9277a2c034e1f31',
+      passTy: 'WEEK_END_PASS',
       loggedInId: 'login-1',
       frdt: '2026-12-19T06:00:00Z',
       todt: '2026-12-19T21:00:00Z',
       rson: 'Outing',
       atcmnt: [],
       timezoneOffSet: 330,
+      Type: 'parent',
+      stuId: 'stu-1',
     });
 
     const r2 = await client.applyGatePass({
@@ -316,7 +327,7 @@ test('CamuClient sends exact gate pass payloads and maps response codes accurate
       perNm: 'Imad Shaik',
       inId: 'inst-1',
       loggedInId: 'login-1',
-      passTy: '67495470e9277a2c034e1f31',
+      passTy: 'WEEK_END_PASS',
       date: '2026-12-20',
       fromTime: '06:00',
       toTime: '21:00',
@@ -324,12 +335,26 @@ test('CamuClient sends exact gate pass payloads and maps response codes accurate
     });
     assert.equal(r2.outcome, 'duplicate');
 
-    const r3 = await client.applyGatePass({
+    const rBadPassTy = await client.applyGatePass({
       stuId: 'stu-1',
       perNm: 'Imad Shaik',
       inId: 'inst-1',
       loggedInId: 'login-1',
       passTy: '67495470e9277a2c034e1f31',
+      date: '2026-12-24',
+      fromTime: '06:00',
+      toTime: '21:00',
+      reason: 'Outing',
+    });
+    assert.equal(rBadPassTy.outcome, 'failed');
+    assert.equal(rBadPassTy.code, 'PASSTY_NOT_FOUND');
+
+    const r3 = await client.applyGatePass({
+      stuId: 'stu-1',
+      perNm: 'Imad Shaik',
+      inId: 'inst-1',
+      loggedInId: 'login-1',
+      passTy: 'WEEK_END_PASS',
       date: '2026-12-25',
       fromTime: '06:00',
       toTime: '21:00',
@@ -345,7 +370,7 @@ test('CamuClient sends exact gate pass payloads and maps response codes accurate
       parentLoginId: 'par-login-1',
     });
     assert.equal(s1.outcome, 'approved');
-    assert.deepEqual(requests[3].body, {
+    assert.deepEqual(requests[4].body, {
       id: 'gp-1',
       roll: 'parent',
       action: 'Approve',
@@ -374,12 +399,17 @@ test('CamuClient sends exact gate pass payloads and maps response codes accurate
     assert.equal(listed.length, 1);
     assert.equal(listed[0].id, 'gp-1');
     assert.equal(listed[0].date, '2026-12-19');
-    assert.deepEqual(requests[6].body, { StuID: 'stu-1', isFrmReact: true });
+    assert.deepEqual(requests[7].body, { StuID: 'stu-1', isFrmReact: true });
 
-    const cancelled = await client.cancelGatePass({ passId: 'gp-1', refId: 'ref-1' });
+    const cancelled = await client.cancelGatePass({ passId: 'gp-1' });
     assert.equal(cancelled.outcome, 'cancelled');
-    assert.equal(requests[7].method, 'GET');
-    assert.equal(requests[7].url, '/api/Leave/changeStus/gp-1/ref-1');
+    assert.equal(cancelled.code, 'CNCL');
+    assert.equal(requests[8].method, 'GET');
+    assert.equal(requests[8].url, '/api/gatepasses/cancelstatus/gp-1');
+
+    const cancelBlocked = await client.cancelGatePass({ passId: 'gp-2' });
+    assert.equal(cancelBlocked.outcome, 'failed');
+    assert.equal(cancelBlocked.code, 'ALRDY_CHK');
   } finally {
     await server.close();
   }

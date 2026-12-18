@@ -6,7 +6,7 @@ Automated Camu gate pass (outing) application and parent approval CLI using Camu
 
 ## Features
 
-- **Parent-only authentication**: logs in once with the parent account (`CAMU_PARENT_EMAIL`/`CAMU_PARENT_PASSWORD`, or fallback `CAMU_EMAIL`/`CAMU_PASSWORD`) to apply outings for the linked student and parent-approve (`prntAp`) them.
+- **Parent-only authentication**: logs in once with the parent account (`CAMU_PARENT_EMAIL`/`CAMU_PARENT_PASSWORD`, or fallback `CAMU_EMAIL`/`CAMU_PASSWORD`) to apply outings (`passTy=WEEK_END_PASS`) for the linked student and parent-approve (`prntAp`) them.
 - **Full-week default + automatic approval**: running `node src/cli.js` applies and parent-approves outings across all 7 days of the week (`monday`–`sunday`, skipping dates already in the past unless `--include-past` or `--next-week` is passed).
 - **Single-date testing command**: `node src/cli.js date <YYYY-MM-DD>` applies and parent-approves a single specific date.
 - **Zero dependencies**: uses Node.js built-in `fetch` and `process.loadEnvFile`.
